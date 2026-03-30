@@ -2,6 +2,8 @@
 
 A Claude Code [PreToolUse hook](https://docs.anthropic.com/en/docs/claude-code/hooks) that uses `claude -p` (Sonnet) as a classifier to auto-approve safe actions and block dangerous ones.
 
+> **Note:** Claude Code now ships with a built-in auto-mode (`--auto-mode` / `autoMode` in settings). If you have access to it, you should prefer the official implementation — it has full conversation context, subagent review, escalation logic, and a dedicated classifier endpoint. This project is a lightweight approximation for when the built-in feature isn't available or you want to experiment with custom classification logic. See [Gaps vs the official implementation](#gaps-vs-the-official-implementation) below for details.
+
 ## Installation
 
 1. Copy `auto-mode.sh` somewhere persistent:
@@ -47,3 +49,13 @@ bash test-auto-mode.sh
 ```
 
 Uses a fake classifier so no real `claude` calls are made.
+
+## Gaps vs the official implementation
+
+The built-in auto-mode has several advantages over this hook-based approach. See [TODOS.md](TODOS.md) for a detailed comparison, but the key differences are:
+
+- **No transcript context** — the official classifier sees the full conversation (minus tool results) to detect intent drift and scope creep; this hook only sees the single pending action.
+- **No subagent review** — built-in auto-mode reviews agent tasks at spawn and on return; this hook only sees the initial `Agent` tool call.
+- **No fallback escalation** — the official implementation pauses auto-mode after repeated blocks; this hook keeps classifying forever.
+- **No allow-rule stripping** — broad `settings.json` allow rules (e.g. `Bash(*)`) bypass this hook entirely; the built-in mode drops them so the classifier always reviews.
+- **Latency** — the official mode uses a dedicated classifier endpoint; this hook spawns a full `claude -p` per call (~5–10 s).
