@@ -36,10 +36,11 @@ A Claude Code [PreToolUse hook](https://docs.anthropic.com/en/docs/claude-code/h
 
    Read-only tools (`Read`, `Glob`, `Grep`) are always bypassed internally regardless of the matcher.
 
-3. Optionally override the classifier program:
+3. Optionally override the classifier program or context window:
 
    ```bash
    export AUTO_MODE_CLAUDE_PROGRAM="claude --model haiku"
+   export AUTO_MODE_CONTEXT_TURNS=10  # number of recent conversation lines to include (default: 10)
    ```
 
 ## Tests

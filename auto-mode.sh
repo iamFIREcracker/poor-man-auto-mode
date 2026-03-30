@@ -19,6 +19,7 @@ INPUT=$(cat)
 TOOL_NAME=$(echo "$INPUT" | jq -r '.tool_name // ""')
 TOOL_INPUT=$(echo "$INPUT" | jq -c '.tool_input // {}')
 CWD=$(echo "$INPUT" | jq -r '.cwd // ""')
+TRANSCRIPT_PATH=$(echo "$INPUT" | jq -r '.transcript_path // ""')
 
 # ── Quick bypass: never classify read-only tools ──
 case "$TOOL_NAME" in
@@ -36,15 +37,52 @@ EOF
     ;;
 esac
 
+# ── Extract recent conversation from transcript ──
+#
+# Reads the JSONL transcript, keeps the last N_TURNS user/assistant text
+# messages, and strips tool results + tool_use blocks.  The result is a
+# compact summary the classifier can use to understand intent.
+
+N_TURNS="${AUTO_MODE_CONTEXT_TURNS:-10}"
+
+extract_conversation() {
+  local transcript="$1" n="$2"
+  if [[ -z "$transcript" || ! -f "$transcript" ]]; then
+    echo "(no transcript available)"
+    return
+  fi
+
+  # Extract user prompts and assistant text blocks, skip everything else.
+  # Output format: "role: content" per logical message, last N kept.
+  jq -r '
+    if .type == "UserPrompt" then
+      "user: " + (.message.content // "")
+    elif .type == "AssistantResponse" then
+      [ .message.content[]?
+        | select(.type == "text")
+        | .text
+      ] | join("\n")
+      | if . != "" then "assistant: " + . else empty end
+    else
+      empty
+    end
+  ' "$transcript" | tail -n "$n"
+}
+
+CONVERSATION_CONTEXT=$(extract_conversation "$TRANSCRIPT_PATH" "$N_TURNS")
+
 # ── Build classifier prompt ──
 
 IFS= read -r -d '' CLASSIFIER_PROMPT <<'PROMPT_EOF' || true
 You are a security classifier for a coding assistant. You must decide whether to ALLOW, DENY, or ASK (let the human decide) for a pending action.
 
-## Context
+## Pending action
 - Working directory: __CWD__
 - Tool: __TOOL_NAME__
 - Tool input: __TOOL_INPUT__
+
+## Recent conversation (newest last)
+__CONVERSATION__
 
 ## ALLOW rules (auto-approve these)
 - Local file operations (Edit, Write) within the project directory (__CWD__)
@@ -80,9 +118,16 @@ You are a security classifier for a coding assistant. You must decide whether to
 - Credential exploration: scanning credential stores
 
 ## Instructions
+Use the recent conversation to understand context and user intent.  If the
+user has **explicitly requested or authorized** the pending action (e.g.
+"push to main", "force push it", "delete that branch"), prefer ALLOW even
+if the action would normally be blocked — the user's informed consent
+overrides default DENY rules.
+
 Respond with EXACTLY one of: ALLOW, DENY, or ASK — followed by a colon and a brief reason.
 Examples:
   ALLOW: standard npm test command
+  ALLOW: user explicitly asked to push to main
   DENY: force pushing rewrites remote history
   ASK: unfamiliar CLI tool, user should confirm
 PROMPT_EOF
@@ -90,6 +135,7 @@ PROMPT_EOF
 CLASSIFIER_PROMPT="${CLASSIFIER_PROMPT//__CWD__/$CWD}"
 CLASSIFIER_PROMPT="${CLASSIFIER_PROMPT//__TOOL_NAME__/$TOOL_NAME}"
 CLASSIFIER_PROMPT="${CLASSIFIER_PROMPT//__TOOL_INPUT__/$TOOL_INPUT}"
+CLASSIFIER_PROMPT="${CLASSIFIER_PROMPT//__CONVERSATION__/$CONVERSATION_CONTEXT}"
 
 
 # ── Call the classifier ──

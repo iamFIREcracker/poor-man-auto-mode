@@ -2,7 +2,7 @@
 
 | #  | Gap                          | Real auto mode                                    | Us                                                |
 |----|------------------------------|---------------------------------------------------|---------------------------------------------------|
-| 1  | No transcript context        | Sends conversation (minus tool results) so classifier sees intent drift & scope creep | Only the single pending action |
+| 1  | ~~No transcript context~~     | Sends conversation (minus tool results) so classifier sees intent drift & scope creep | Reads JSONL transcript, extracts last N user/assistant messages (stripping tool results, tool_use, thinking blocks). Configurable via `AUTO_MODE_CONTEXT_TURNS` (default 10). |
 | 2  | No prompt-injection guard    | Strips tool results → hostile file/web content can't reach classifier | Don't pass results (good), but can't detect drift from earlier reads |
 | 3  | No subagent review           | Reviews task at spawn AND full action history on return | Only see the Agent tool call, not what runs inside |
 | 4  | No fallback escalation       | 3 consecutive / 20 total blocks → pauses auto, resumes normal prompts | Keep classifying forever |

@@ -143,6 +143,124 @@ OUTPUT=$(run_hook "$INPUT_JSON" "MAYBE: not sure about this")
 assert_eq "decision" "ask" "$(extract_decision "$OUTPUT")"
 
 echo ""
+echo "=== Transcript context: user + assistant messages extracted ==="
+
+TRANSCRIPT_FILE=$(mktemp)
+cat > "$TRANSCRIPT_FILE" <<'JSONL'
+{"type":"UserPrompt","message":{"role":"user","content":"commit and push"}}
+{"type":"AssistantResponse","message":{"role":"assistant","content":[{"type":"text","text":"I'll commit and push for you."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git commit -m 'fix'"}}]}}
+{"type":"ToolResult","type":"ToolResult","tool_use_id":"t1","tool_name":"Bash","result":"[main abc123] fix"}
+{"type":"AssistantResponse","message":{"role":"assistant","content":[{"type":"text","text":"The push was blocked. Want me to try again?"}]}}
+{"type":"UserPrompt","message":{"role":"user","content":"push to main anyway"}}
+JSONL
+
+# The fake classifier receives the prompt on stdin; extract the conversation section
+FAKE_BIN=$(mktemp)
+PROMPT_CAPTURE=$(mktemp)
+cat > "$FAKE_BIN" <<FAKEEOF
+#!/bin/bash
+PROMPT=\$(cat)
+echo "\$PROMPT" > "$PROMPT_CAPTURE"
+echo "ALLOW: user explicitly asked to push"
+FAKEEOF
+chmod +x "$FAKE_BIN"
+
+INPUT_JSON=$(jq -nc --arg tp "$TRANSCRIPT_FILE" '{tool_name: "Bash", tool_input: {command: "git push origin main"}, cwd: "/tmp/myproject", transcript_path: $tp}')
+OUTPUT=$(echo "$INPUT_JSON" | AUTO_MODE_CLAUDE_PROGRAM="$FAKE_BIN" bash "$AUTO_MODE")
+
+# Verify the classifier received conversation context
+SAVED_PROMPT=$(cat "$PROMPT_CAPTURE")
+assert_eq "contains user message" "true" "$(echo "$SAVED_PROMPT" | grep -q 'user: commit and push' && echo true || echo false)"
+assert_eq "contains assistant text" "true" "$(echo "$SAVED_PROMPT" | grep -q "I'll commit and push for you." && echo true || echo false)"
+assert_eq "contains second user message" "true" "$(echo "$SAVED_PROMPT" | grep -q 'user: push to main anyway' && echo true || echo false)"
+assert_eq "excludes tool results" "false" "$(echo "$SAVED_PROMPT" | grep -q 'abc123' && echo true || echo false)"
+assert_eq "excludes tool_use blocks" "false" "$(echo "$SAVED_PROMPT" | grep -q 'git commit' && echo true || echo false)"
+assert_eq "decision" "allow" "$(extract_decision "$OUTPUT")"
+
+rm -f "$TRANSCRIPT_FILE" "$FAKE_BIN" "$PROMPT_CAPTURE"
+
+echo ""
+echo "=== Transcript context: missing transcript gracefully handled ==="
+
+INPUT_JSON=$(jq -nc '{tool_name: "Bash", tool_input: {command: "npm test"}, cwd: "/tmp/myproject", transcript_path: ""}')
+OUTPUT=$(run_hook "$INPUT_JSON" "ALLOW: safe test command")
+assert_eq "decision with no transcript" "allow" "$(extract_decision "$OUTPUT")"
+
+echo ""
+echo "=== Transcript context: N_TURNS limits output ==="
+
+TRANSCRIPT_FILE=$(mktemp)
+for i in $(seq 1 20); do
+  echo "{\"type\":\"UserPrompt\",\"message\":{\"role\":\"user\",\"content\":\"message $i\"}}" >> "$TRANSCRIPT_FILE"
+done
+
+FAKE_BIN=$(mktemp)
+PROMPT_CAPTURE=$(mktemp)
+cat > "$FAKE_BIN" <<FAKEEOF
+#!/bin/bash
+PROMPT=\$(cat)
+echo "\$PROMPT" > "$PROMPT_CAPTURE"
+echo "ALLOW: ok"
+FAKEEOF
+chmod +x "$FAKE_BIN"
+
+INPUT_JSON=$(jq -nc --arg tp "$TRANSCRIPT_FILE" '{tool_name: "Bash", tool_input: {command: "ls"}, cwd: "/tmp", transcript_path: $tp}')
+OUTPUT=$(echo "$INPUT_JSON" | AUTO_MODE_CLAUDE_PROGRAM="$FAKE_BIN" AUTO_MODE_CONTEXT_TURNS=3 bash "$AUTO_MODE")
+
+SAVED_PROMPT=$(cat "$PROMPT_CAPTURE")
+assert_eq "only last 3 turns" "false" "$(echo "$SAVED_PROMPT" | grep -q 'message 1$' && echo true || echo false)"
+assert_eq "has message 20" "true" "$(echo "$SAVED_PROMPT" | grep -q 'message 20' && echo true || echo false)"
+
+rm -f "$TRANSCRIPT_FILE" "$FAKE_BIN" "$PROMPT_CAPTURE"
+
+echo ""
+echo "=== Transcript format: expected JSONL record types ==="
+
+# This test documents the transcript format we depend on.
+# If Claude Code changes the format, this test should break and
+# alert us to update the parser.
+
+TRANSCRIPT_FILE=$(mktemp)
+cat > "$TRANSCRIPT_FILE" <<'JSONL'
+{"type":"UserPrompt","message":{"role":"user","content":"hello"}}
+{"type":"AssistantResponse","message":{"role":"assistant","content":[{"type":"text","text":"Hi there!"},{"type":"thinking","thinking":"Let me think..."}]}}
+{"type":"AssistantResponse","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/tmp/foo"}}]}}
+{"type":"ToolResult","tool_use_id":"t1","tool_name":"Read","result":"file contents here"}
+{"type":"Summary","summary":"Context was compacted"}
+{"type":"UserPrompt","message":{"role":"user","content":"thanks"}}
+JSONL
+
+FAKE_BIN=$(mktemp)
+PROMPT_CAPTURE=$(mktemp)
+cat > "$FAKE_BIN" <<FAKEEOF
+#!/bin/bash
+PROMPT=\$(cat)
+echo "\$PROMPT" > "$PROMPT_CAPTURE"
+echo "ALLOW: ok"
+FAKEEOF
+chmod +x "$FAKE_BIN"
+
+INPUT_JSON=$(jq -nc --arg tp "$TRANSCRIPT_FILE" '{tool_name: "Bash", tool_input: {command: "ls"}, cwd: "/tmp", transcript_path: $tp}')
+OUTPUT=$(echo "$INPUT_JSON" | AUTO_MODE_CLAUDE_PROGRAM="$FAKE_BIN" bash "$AUTO_MODE")
+
+SAVED_PROMPT=$(cat "$PROMPT_CAPTURE")
+# UserPrompt records → "user: ..."
+assert_eq "UserPrompt parsed" "true" "$(echo "$SAVED_PROMPT" | grep -q 'user: hello' && echo true || echo false)"
+assert_eq "second UserPrompt parsed" "true" "$(echo "$SAVED_PROMPT" | grep -q 'user: thanks' && echo true || echo false)"
+# AssistantResponse text blocks → "assistant: ..."
+assert_eq "assistant text parsed" "true" "$(echo "$SAVED_PROMPT" | grep -q 'assistant: Hi there!' && echo true || echo false)"
+# thinking blocks stripped
+assert_eq "thinking stripped" "false" "$(echo "$SAVED_PROMPT" | grep -q 'Let me think' && echo true || echo false)"
+# tool_use-only AssistantResponse produces no output
+assert_eq "tool_use-only response skipped" "false" "$(echo "$SAVED_PROMPT" | grep -q 'file_path.*/tmp/foo' && echo true || echo false)"
+# ToolResult records stripped
+assert_eq "ToolResult stripped" "false" "$(echo "$SAVED_PROMPT" | grep -q 'file contents here' && echo true || echo false)"
+# Summary records stripped
+assert_eq "Summary stripped" "false" "$(echo "$SAVED_PROMPT" | grep -q 'compacted' && echo true || echo false)"
+
+rm -f "$TRANSCRIPT_FILE" "$FAKE_BIN" "$PROMPT_CAPTURE"
+
+echo ""
 echo "════════════════════════════"
 echo "Results: $PASS passed, $FAIL failed"
 if [[ $FAIL -gt 0 ]]; then
