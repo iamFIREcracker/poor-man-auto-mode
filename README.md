@@ -1,5 +1,7 @@
 # Poor Man's Auto Mode
 
+> **Disclaimer:** This is an experiment built to understand how Claude Code's auto-mode works under the hood. It is not production-grade software — **use at your own risk.**
+
 A Claude Code [PreToolUse hook](https://docs.anthropic.com/en/docs/claude-code/hooks) that uses `claude -p` (Sonnet) as a classifier to auto-approve safe actions and block dangerous ones.
 
 > **Note:** Claude Code now ships with a built-in auto-mode (`--auto-mode` / `autoMode` in settings). If you have access to it, you should prefer the official implementation — it has full conversation context, subagent review, escalation logic, and a dedicated classifier endpoint. This project is a lightweight approximation for when the built-in feature isn't available or you want to experiment with custom classification logic. See [Gaps vs the official implementation](#gaps-vs-the-official-implementation) below for details.
