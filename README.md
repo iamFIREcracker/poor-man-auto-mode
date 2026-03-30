@@ -55,7 +55,7 @@ Uses a fake classifier so no real `claude` calls are made.
 
 The built-in auto-mode has several advantages over this hook-based approach. See [TODOS.md](TODOS.md) for a detailed comparison, but the key differences are:
 
-- **No transcript context** — the official classifier sees the full conversation (minus tool results) to detect intent drift and scope creep; this hook only sees the single pending action.
+- ~~**No transcript context**~~ — now reads the JSONL session transcript to include recent user/assistant messages in the classifier prompt. Configurable via `AUTO_MODE_CONTEXT_TURNS`.
 - **No subagent review** — built-in auto-mode reviews agent tasks at spawn and on return; this hook only sees the initial `Agent` tool call.
 - **No fallback escalation** — the official implementation pauses auto-mode after repeated blocks; this hook keeps classifying forever.
 - **No allow-rule stripping** — broad `settings.json` allow rules (e.g. `Bash(*)`) bypass this hook entirely; the built-in mode drops them so the classifier always reviews.
