@@ -11,30 +11,7 @@
 #   3. Ask Sonnet for a verdict: ALLOW, DENY, or ASK
 #   4. Return the appropriate hook response
 #
-# ═══════════════════════════════════════════════════════════════════
-# Gaps vs real auto mode:
-# ═══════════════════════════════════════════════════════════════════
-#
-# #  Gap                          Real auto mode                                    Us
-# -  ---                          --------------                                    --
-# 1  No transcript context        Sends conversation (minus tool results)            Only the single pending action
-#                                 so classifier sees intent drift & scope creep
-# 2  No prompt-injection guard    Strips tool results → hostile file/web content     Don't pass results (good), but can't
-#                                 can't reach classifier                             detect drift from earlier reads
-# 3  No subagent review           Reviews task at spawn AND full action history      Only see the Agent tool call,
-#                                 on return                                          not what runs inside
-# 4  No fallback escalation       3 consecutive / 20 total blocks → pauses auto,    Keep classifying forever
-#                                 resumes normal prompts
-# 5  No allow-rule stripping      Drops broad rules (Bash(*), Bash(python*),        settings.json allow rules
-#                                 Agent) so classifier always reviews                bypass us entirely
-# 6  No CLAUDE.md awareness       Feeds project instructions to classifier           Don't read or forward
-#                                 for context-aware decisions                        project instructions
-# 7  Latency                      Dedicated classifier endpoint                     Spawn full `claude -p` per call
-#                                                                                   (~5-10 s)
-# 8  No environment config        Admins configure trusted repos, buckets,           Everything hardcoded
-#                                 domains via autoMode.environment                   in the prompt
-#
-# ═══════════════════════════════════════════════════════════════════
+# See TODOS.md for known gaps vs real auto mode.
 
 set -euo pipefail
 
